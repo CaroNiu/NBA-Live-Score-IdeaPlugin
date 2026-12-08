@@ -4,8 +4,10 @@ import com.caro.nba.NBASettingsState
 import com.caro.nba.datasource.DataSource
 import com.caro.nba.datasource.DataSourceCommon
 import com.caro.nba.datasource.DataSourceManager
+import com.caro.nba.datasource.impl.Zhibo8GameDetailDataSource
 import com.caro.nba.datasource.impl.findSinaMid
 import com.caro.nba.datasource.impl.findZhibo8Id
+import com.caro.nba.datasource.impl.findZhibo8IdOrDayBefore
 import com.caro.nba.model.GameDetail
 import com.caro.nba.model.PlayByPlay
 import com.google.gson.JsonObject
@@ -43,6 +45,24 @@ class GameDetailService {
      */
     fun getGameDetail(gameId: String, ref: GameRef? = null): Pair<Result<GameDetail>, DataSource> {
         val (direct, directSource) = getGameDetailWithSource(gameId)
+
+        // 直播吧反查：所选源为直播吧，但比分列表曾降级到其他源（gameId 属于对方，直播吧直接查必然落空），
+        // 直接结果因此来自其他源且不含球员统计（典型：美东当日无比赛，新浪兜底返回了前一日的完赛场次）。
+        // 按「日期 + 两队缩写」反查直播吧 id 取完整中文技术统计，不再停在「不提供球员统计数据」。
+        // 只接管「直接查询成功但无球员统计」这一死路；失败路径仍走下方新浪/ESPN 反查。
+        if (ref != null && direct.isSuccess && directSource != DataSource.ZHIBO8 &&
+            direct.getOrNull()?.players == null && selectedSource() == DataSource.ZHIBO8
+        ) {
+            val zhibo8Id = findZhibo8IdOrDayBefore(ref.easternDate, ref.homeAbbr, ref.awayAbbr)
+            if (zhibo8Id != null) {
+                val viaZhibo8 = Zhibo8GameDetailDataSource().getGameDetail(zhibo8Id)
+                if (viaZhibo8.isSuccess) {
+                    DataSourceCommon.debugLog("详情反查: $gameId -> 直播吧 id $zhibo8Id")
+                    return viaZhibo8 to DataSource.ZHIBO8
+                }
+            }
+        }
+
         if (direct.isSuccess || ref == null) return direct to directSource
 
         // 新浪反查：gameId 非新浪源（如直播吧/ESPN）且直接查失败时，
@@ -144,6 +164,10 @@ class GameDetailService {
         val failure: Result<PlayByPlay> = Result.failure(Exception(message))
         return failure to source
     }
+
+    /** 设置页所选的比分数据源 */
+    private fun selectedSource(): DataSource =
+        DataSource.fromId(NBASettingsState.getInstance().dataSource)
 
     private fun buildManager(playByPlayOverride: DataSource? = null): DataSourceManager {
         val settings = NBASettingsState.getInstance()

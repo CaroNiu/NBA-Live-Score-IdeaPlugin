@@ -693,9 +693,10 @@ class Zhibo8GameDetailDataSource : GameDetailDataSource {
                 val (threeMade, threeAtt) = splitPair("three")
                 val (ftMade, ftAtt) = splitPair("free")
                 // position 字段赛后会变成「首发」标记（网页上的首发高亮），真实位置在 pos；
-                // 两者都取真实位置语义，替补两者皆空
+                // 「首发」标记保留到 starter 字段（UI 标识首发球员）
                 val posRaw = str("pos")
                 val positionRaw = str("position")
+                val isStarter = positionRaw == "首发"
                 val position = when {
                     posRaw.isNotBlank() && posRaw != "首发" -> posRaw
                     positionRaw.isNotBlank() && positionRaw != "首发" -> positionRaw
@@ -706,6 +707,7 @@ class Zhibo8GameDetailDataSource : GameDetailDataSource {
                     name = str("player_name_cn"),
                     jersey = str("shirt_number"),
                     position = position,
+                    starter = isStarter,
                     minutes = str("minutes"),
                     points = str("points"),
                     rebounds = str("off+def"),
@@ -721,7 +723,9 @@ class Zhibo8GameDetailDataSource : GameDetailDataSource {
                     ftMade = ftMade, ftAttempts = ftAtt,
                     plusMinus = str("plusMinus"),
                     headshot = str("player_logo"),
-                    playerUrl = str("redirect_url")
+                    playerUrl = str("redirect_url"),
+                    // on_court：进行中比赛标记当前在场球员（完赛场恒 "0"）
+                    onCourt = str("on_court") == "1"
                 )
             }
             fun playersOf(side: JsonObject?): List<GameDetail.Player> {
@@ -831,23 +835,49 @@ class Zhibo8GameDetailDataSource : GameDetailDataSource {
 /**
  * 按「美东日期 + 两队缩写」反查直播吧 saishi_id（跨源自 ESPN eventId 用），失败返回 null
  */
-internal fun findZhibo8Id(easternDate: LocalDate, homeAbbr: String, awayAbbr: String): String? {
+internal fun findZhibo8Id(easternDate: LocalDate, homeAbbr: String, awayAbbr: String): String? =
+    findZhibo8IdImpl(easternDate, homeAbbr, awayAbbr, allowDayBefore = false)
+
+/**
+ * 同 [findZhibo8Id]，精确日期无果时再按「美东前一天」匹配（复用同一批列表，不额外请求）
+ *
+ * 场景：美东当日无比赛（如感恩节）时直播吧源如实返回无赛程，比分列表随降级链落到新浪；
+ * 新浪把北京当日（= 美东前一日的已完赛场次）兜底返回，详情引用携带的日期因此比比赛实际日期晚一天。
+ * 北京日期 D 的上午场即美东 D-1 的晚场，前一天的比赛同样落在已拉取的列表里。
+ */
+internal fun findZhibo8IdOrDayBefore(easternDate: LocalDate, homeAbbr: String, awayAbbr: String): String? =
+    findZhibo8IdImpl(easternDate, homeAbbr, awayAbbr, allowDayBefore = true)
+
+private fun findZhibo8IdImpl(
+    easternDate: LocalDate,
+    homeAbbr: String,
+    awayAbbr: String,
+    allowDayBefore: Boolean
+): String? {
     return try {
         val home = DataSourceCommon.abbrToChineseName[homeAbbr.uppercase()] ?: return null
         val away = DataSourceCommon.abbrToChineseName[awayAbbr.uppercase()] ?: return null
         val targets = setOf(home, away)
 
         // 直播吧按北京日期组织比赛：美东日期 D 的比赛位于北京日期 D 与 D+1（北京时间上午场）
-        val candidates = (fetchNbaList(easternDate) + fetchNbaList(easternDate.plusDays(1)))
-            .filter { zhibo8ToEasternDate(it.start) == easternDate }
+        val all = fetchNbaList(easternDate) + fetchNbaList(easternDate.plusDays(1))
+        fun pick(date: LocalDate): String? = all
+            .filter { zhibo8ToEasternDate(it.start) == date }
+            .firstOrNull { game ->
+                setOf(
+                    DataSourceCommon.normalizeChineseTeamName(game.homeTeam),
+                    DataSourceCommon.normalizeChineseTeamName(game.awayTeam)
+                ) == targets
+            }
+            ?.id
 
-        DataSourceCommon.debugLog("直播吧反查: 美东$easternDate 候选 ${candidates.size} 场, 目标=$away@$home")
-        candidates.firstOrNull { game ->
-            setOf(
-                DataSourceCommon.normalizeChineseTeamName(game.homeTeam),
-                DataSourceCommon.normalizeChineseTeamName(game.awayTeam)
-            ) == targets
-        }?.id
+        val exact = pick(easternDate)
+        DataSourceCommon.debugLog("直播吧反查: 美东$easternDate 目标=$away@$home -> ${exact ?: "未匹配"}")
+        if (exact != null || !allowDayBefore) return exact
+
+        val dayBefore = pick(easternDate.minusDays(1))
+        DataSourceCommon.debugLog("直播吧反查: 美东$easternDate 无匹配，改按前一天 ${easternDate.minusDays(1)} -> ${dayBefore ?: "未匹配"}")
+        dayBefore
     } catch (e: Exception) {
         DataSourceCommon.debugLog("直播吧反查异常: ${e.message}")
         null

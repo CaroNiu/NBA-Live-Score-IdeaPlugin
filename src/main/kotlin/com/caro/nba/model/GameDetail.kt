@@ -72,7 +72,11 @@ data class GameDetail(
         val ftAttempts: String = "0",
         val plusMinus: String = "0",
         val headshot: String = "",
-        val playerUrl: String = ""
+        val playerUrl: String = "",
+        /** 是否首发（直播吧 position="首发" 标记；ESPN 源无此数据恒 false） */
+        val starter: Boolean = false,
+        /** 当前是否在场上（直播吧 on_court 标记，进行中比赛有效；完赛/ESPN 源恒 false） */
+        val onCourt: Boolean = false
     )
 
     data class Highlight(

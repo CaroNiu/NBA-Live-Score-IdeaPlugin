@@ -43,6 +43,9 @@ class GameDetailDialog(
     private var loadingLabel: JLabel? = null
     private var currentStatus: String = gameStatus  // 存储比赛状态（初始=列表快照，详情加载后刷新）
 
+    // 详情实际生效的比赛 id：跨源反查到直播吧时与入参不同（战报依赖直播吧元数据，须用它）
+    @Volatile private var effectiveGameId: String = gameId
+
     // 转播渠道检测结果（检测线程 → EDT 回填比分区状态行）
     @Volatile private var channelText: String = ""      // 直播吧渠道标注原文（如 "CCTV5 腾讯视频 全美直播"）
     @Volatile private var hasCctv5: Boolean = false     // 该场是否 CCTV5 电视转播（免费）
@@ -130,7 +133,7 @@ class GameDetailDialog(
      */
     private fun openZhanbao() {
         Thread {
-            val result = com.caro.nba.service.NewsService().fetchZhanbao(gameId)
+            val result = com.caro.nba.service.NewsService().fetchZhanbao(effectiveGameId)
             SwingUtilities.invokeLater {
                 result.fold(
                     onSuccess = { article ->
@@ -149,7 +152,11 @@ class GameDetailDialog(
 
     private fun showGameDetail(detail: GameDetail, actualSource: DataSource) {
         currentStatus = detail.status  // 存储当前比赛状态
-        
+        // 详情来自直播吧时以详情携带的 id 为准（跨源反查后与入参不同，直接查询时二者相同）
+        if (actualSource == DataSource.ZHIBO8 && detail.gameId.isNotBlank()) {
+            effectiveGameId = detail.gameId
+        }
+
         mainPanel?.removeAll()
 
         contentPanel = JPanel().apply {
@@ -385,8 +392,13 @@ class GameDetailDialog(
         }
 
         players.forEach { player ->
+            // 名字标识：★=首发；🔵=当前在场（进行中比赛，直播吧 on_court 数据）
+            val badges = buildString {
+                if (player.starter) append("★")
+                if (player.onCourt) append("🔵")
+            }
             model.addRow(arrayOf(
-                "${player.name} (#${player.jersey})",
+                "${badges}${player.name} (#${player.jersey})",
                 player.position,
                 player.minutes,
                 "${player.fgMade}-${player.fgAttempts}",
@@ -475,8 +487,8 @@ class GameDetailDialog(
 
         panel.add(scrollPane, BorderLayout.CENTER)
 
-        // 点击提示
-        val hintLabel = JLabel("💡 点击球员名称查看资料卡").apply {
+        // 点击提示（含首发/在场标识图例）
+        val hintLabel = JLabel("💡 ★首发 🔵在场上 · 点击球员名称查看资料卡").apply {
             font = font.deriveFont(10f)
             foreground = JBColor.GRAY
             border = JBUI.Borders.empty(5)

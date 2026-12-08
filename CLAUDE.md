@@ -58,7 +58,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 ### 关键 UI 组件
 
 - `PlayByPlayPanel`：文字直播（多源切换/自动刷新）+ **弹幕侧栏**（JSplitPane 左右分栏，「💬 弹幕」按钮切换，30s 增量轮询 order_id 游标，回填 60 条，上限 200 条，自动刷新 checkbox）+ 字号调节 A-/A+（`contentFontSize` 持久化，遍历 JTextArea/弹幕行即时应用）
-- `GameDetailDialog`：比分区（每节得分走势折线 `ScoreTrendChart` 手绘 + 每节比分条）+ 球员统计表（点球员名 → `PlayerCardDialog` 内嵌资料卡，直播吧 playerId 直查；失败兜底浏览器资料页）+ 状态行（转播渠道标注 + 官方直播链接，检测结果异步回填）
+- `GameDetailDialog`：比分区（每节得分走势折线 `ScoreTrendChart` 手绘 + 每节比分条）+ 球员统计表（球员名前 ★首发 / 🔵在场上，直播吧 `position="首发"` / `on_court="1"`；点球员名 → `PlayerCardDialog` 内嵌资料卡，直播吧 playerId 直查；失败兜底浏览器资料页）+ 状态行（转播渠道标注 + 官方直播链接，检测结果异步回填）
 - `ShareImageGenerator`：比分分享图（手绘 Graphics2D + ZXing 二维码，三主题 + 自定义水印），剪贴板复制
 - `LeagueLeadersPanel`：数据王面板（今日榜/赛季榜/赛程 三子 tab，赛程支持「只看关注球队」过滤 `scheduleFollowOnly`）
 - `WhereToWatchDialog`：转播渠道官方导流弹窗（**合规红线：只链持权方官方页面，绝不解析/内嵌任何直播流地址**）
@@ -74,6 +74,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 ### 其他易踩的坑
 
 - 排名页/比分页懒加载索引约定（见 `NBAScoreMainPanel`）；数据王面板 `LeagueLeadersPanel` 首次加入显示树才拉数据（`addNotify`）
+- **美东当日无比赛（感恩节/休赛日）的降级链路**：直播吧源只采信美东日期精确匹配 → 如实返回无赛程 → 比分列表降级到新浪 → 新浪把北京当日（＝美东前一日的完赛场次）兜底返回，此时 gameId 是新浪 mid、`GameRef.easternDate` 比比赛实际日期晚一天。详情经 `GameDetailService` 反查直播吧（`findZhibo8IdOrDayBefore`，精确日期无果再按前一天匹配）取完整统计；跨源反查后弹窗以 `effectiveGameId` 调直播吧专属功能（战报）
 - 所有颜色用 `JBColor(亮, 暗)` 双值写法支持明暗主题；图表手绘组件在 `paintComponent` 内完成
 - `NBAScoreService.kt` 与 `RefreshAction` 只是激活工具窗口的简单入口，窗口激活后由面板自身触发数据加载
 - 匿名统计（opt-in 默认关）：仅上报版本号至开发者 Worker 端点（`NBASettingsState.DEFAULT_PING_URL`），老用户空地址启动兜底补默认——隐私承诺勿破坏
