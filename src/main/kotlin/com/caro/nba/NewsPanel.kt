@@ -399,7 +399,8 @@ class NewsPanel : JPanel(BorderLayout(0, 10)) {
         } catch (e: Exception) {
             null
         }
-        imageResCache[url] = res
+        // ConcurrentHashMap 不允许 null 值：解码失败用 remove 表示缺失（下次访问重试）
+        res?.let { imageResCache[url] = it } ?: imageResCache.remove(url)
         return res
     }
 

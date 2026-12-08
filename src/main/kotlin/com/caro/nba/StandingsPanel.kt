@@ -315,7 +315,7 @@ class StandingsPanel(
 
         leftPanel.add(teamInfoPanel, BorderLayout.CENTER)
 
-        // 右边：战绩和胜率
+        // 右边：战绩 / 胜率 / 近况（连胜绿、连败红）
         val rightPanel = JPanel(FlowLayout(FlowLayout.RIGHT, 15, 0)).apply {
             isOpaque = false
         }
@@ -327,13 +327,46 @@ class StandingsPanel(
         }
 
         // 胜率
-        val winPercentLabel = JLabel(team.getWinPercentDisplay().removePrefix("0.")).apply {
+        val winPercentLabel = JLabel(team.getWinPercentDisplay()).apply {
             font = font.deriveFont(13f)
             foreground = JBColor.GRAY
         }
 
+        // 近况（连胜/连败，绿/红着色；无数据显示 "-"）
+        val streakRegex = java.util.regex.Pattern.compile("^[WL](\\d+)$")
+        val streakLabel = run {
+            val raw = team.streak.trim()
+            val matcher = streakRegex.matcher(raw)
+            when {
+                matcher.matches() -> {
+                    val n = matcher.group(1)
+                    val win = raw[0] == 'W'
+                    JLabel("${if (win) "$n 连胜" else "$n 连败"}").apply {
+                        font = font.deriveFont(Font.BOLD, 12f)
+                        foreground = if (win) JBColor(0x1E7B34, 0x6FCF8B) else JBColor(0xC0392B, 0xE77C6E)
+                    }
+                }
+                raw.contains("连胜") || raw.contains("连败") -> {
+                    val win = raw.contains("连胜")
+                    JLabel(raw).apply {
+                        font = font.deriveFont(Font.BOLD, 12f)
+                        foreground = if (win) JBColor(0x1E7B34, 0x6FCF8B) else JBColor(0xC0392B, 0xE77C6E)
+                    }
+                }
+                raw.isNotEmpty() -> JLabel(raw).apply {
+                    font = font.deriveFont(12f)
+                    foreground = JBColor.GRAY
+                }
+                else -> JLabel("-").apply {
+                    font = font.deriveFont(12f)
+                    foreground = JBColor.GRAY
+                }
+            }
+        }
+
         rightPanel.add(recordLabel)
         rightPanel.add(winPercentLabel)
+        rightPanel.add(streakLabel)
 
         rowPanel.add(leftPanel, BorderLayout.WEST)
         rowPanel.add(rightPanel, BorderLayout.EAST)

@@ -27,9 +27,11 @@ data class TeamStanding(
     fun getRecordDisplay(): String = "$wins-$losses"
     
     /**
-     * 获取胜率显示字符串
+     * 获取胜率显示字符串（如 "79.2%"；胜率 0 或无数据显示 "-"）
      */
-    fun getWinPercentDisplay(): String = String.format("%.3f", winPercent)
+    fun getWinPercentDisplay(): String =
+        if (winPercent <= 0.0) "-"
+        else String.format("%.1f%%", winPercent * 100)
     
     /**
      * 是否在季后赛区（前6名）
