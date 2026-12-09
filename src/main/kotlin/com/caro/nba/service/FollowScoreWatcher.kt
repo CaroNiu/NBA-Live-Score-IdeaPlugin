@@ -1,6 +1,9 @@
 package com.caro.nba.service
 
 import com.caro.nba.NBASettingsState
+import com.caro.nba.ShareImageDialog
+import com.caro.nba.ShareImageGenerator
+import com.caro.nba.UsageTracker
 import com.caro.nba.model.NBAGame
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -18,6 +21,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -27,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 职责：
  * 1. 定时轮询「关注的球队」在美东今天的比赛（走 NBADataService 多源降级链）
  * 2. 检测状态迁移发 IDE 通知：开赛 / 进入新的一节 / 关键分（分差 ≤5）/ 完赛
+ *    （完赛通知带「生成分享图」入口——主队刚打完球是最愿意分享的时刻）
  * 3. 维护「关注比赛列表」推给状态栏 widget，多场时由 widget 轮播显示
  *
  * 设计要点：
@@ -70,6 +76,10 @@ object FollowScoreWatcher {
 
     @Volatile
     private var disposed = false
+
+    /** 分享图生成中（通知动作防连点：避免同一场比赛弹出多个预览） */
+    @Volatile
+    private var shareGenerating = false
 
     /** 当前关注比赛列表（最近一次轮询结果，供 widget 初始化/轮播显示） */
     @Volatile
@@ -147,7 +157,7 @@ object FollowScoreWatcher {
         if (result.isSuccess) {
             // 拉取失败时保留旧列表（数据源抖动不应让状态栏 widget 闪烁消失）
             followedGames = games
-            if (games.isNotEmpty()) detectAndNotify(games)
+            if (games.isNotEmpty()) detectAndNotify(games, today)
         }
         notifyListeners()
 
@@ -165,9 +175,10 @@ object FollowScoreWatcher {
      * - scheduled -> in_progress：开赛
      * - period 增加：进入第 N 节 / 加时
      * - 进行中分差 <=5 且上次 >5：关键分时刻（一场最多提醒一次）
-     * - -> finished：完赛 + 最终比分
+     * - -> finished：完赛 + 最终比分（通知带「生成分享图」入口）
+     * @param easternDate 本轮轮询的美东日期（分享图取战报时反查直播吧 id 用）
      */
-    private fun detectAndNotify(games: List<NBAGame>) {
+    private fun detectAndNotify(games: List<NBAGame>, easternDate: LocalDate) {
         for (game in games) {
             val old = snapshots[game.gameId]
             val newDiff = Math.abs(game.homeScore - game.awayScore)
@@ -196,15 +207,19 @@ object FollowScoreWatcher {
                     announced += "finish"
                     notifyInfo(
                         "比赛结束",
-                        "最终比分：${game.awayTeam.name} ${game.awayScore}-${game.homeScore} ${game.homeTeam.name}"
+                        "最终比分：${game.awayTeam.name} ${game.awayScore}-${game.homeScore} ${game.homeTeam.name}",
+                        // 完赛即分享：分享图（带插件二维码）此前只有比分卡片右键菜单一个入口
+                        extraActions = listOf(ShareGameImageAction(game, easternDate))
                     )
                     // 战报探测（T5 完赛闭环）：直播吧为该场发布了战报则追加提醒（异步，一次请求）
+                    // 该提醒出现时战报文章已可取，这时生成的分享图带全文战报
                     val finishedGame = game
                     Thread {
                         NewsService().fetchZhanbao(finishedGame.gameId).onSuccess { article ->
                             notifyInfo(
                                 "📝 战报已发布",
-                                "${article.title}——详情页点击「📰 战报」查看"
+                                "${article.title}——详情页点击「📰 战报」查看",
+                                extraActions = listOf(ShareGameImageAction(finishedGame, easternDate, "📸 生成战报分享图"))
                             )
                         }
                     }.apply { isDaemon = true }.start()
@@ -224,14 +239,53 @@ object FollowScoreWatcher {
         else -> mutableSetOf()
     }
 
-    private fun notifyInfo(title: String, content: String) {
+    /**
+     * @param extraActions 排在「打开 NBA Score」之后的附加通知动作（如完赛通知的生成分享图）
+     */
+    private fun notifyInfo(title: String, content: String, extraActions: List<AnAction> = emptyList()) {
         if (!NBASettingsState.getInstance().notifyEnabled) return
         ApplicationManager.getApplication().invokeLater {
-            NotificationGroupManager.getInstance()
+            val notification = NotificationGroupManager.getInstance()
                 .getNotificationGroup("NBA Score Notifications")
                 .createNotification(title, content, NotificationType.INFORMATION)
                 .addAction(OpenNbaScoreToolWindowAction())
-                .notify(null)
+            extraActions.forEach { notification.addAction(it) }
+            notification.notify(null)
+        }
+    }
+
+    /**
+     * 生成分享图：后台生成（战报文章与队徽网络加载），EDT 复制到剪贴板并弹预览（与比分卡片的分享入口同一套主题/水印设置）。
+     * 终场比赛会带上赛后战报（未发布则为基础比分卡）。
+     * 通知入口没有所属面板，日期标签取当天——完赛通知在比赛当日触发。
+     * @param project 事件所属项目，通知无项目上下文时可为 null（预览弹窗退化为无父窗口）
+     * @param easternDate 比赛所属的美东日期（取战报时反查直播吧 id 用）
+     */
+    fun showSharePreview(project: Project?, game: NBAGame, easternDate: LocalDate) {
+        if (shareGenerating) return
+        shareGenerating = true
+        scope.launch {
+            val settings = NBASettingsState.getInstance()
+            val dateLabel = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
+            val recap = ShareRecapService.load(game, easternDate)
+            val image = runCatching {
+                ShareImageGenerator.generate(
+                    game,
+                    dateLabel,
+                    ShareImageGenerator.themeById(settings.shareImageTheme),
+                    settings.shareImageWatermark,
+                    recap
+                )
+            }.getOrNull()
+            ApplicationManager.getApplication().invokeLater {
+                shareGenerating = false
+                if (image == null) {
+                    notifyInfo("分享图生成失败", "队徽网络加载异常，请稍后在比分卡片右键「生成分享图」重试")
+                    return@invokeLater
+                }
+                ShareImageGenerator.copyToClipboard(image)
+                ShareImageDialog(project, image, ShareImageDialog.noteFor(game, recap)).show()
+            }
         }
     }
 
@@ -250,5 +304,23 @@ class OpenNbaScoreToolWindowAction : AnAction("打开 NBA Score") {
         if (project != null) {
             ToolWindowManager.getInstance(project).getToolWindow("NBA Score")?.activate(null)
         }
+    }
+}
+
+/**
+ * 通知动作：为这场比赛生成分享图（完赛通知入口；终场且战报已发布时分享图带全文战报）。
+ * 比赛快照取自完赛那一刻，通知停留期间随时可点，比分均为最终值。
+ * @param easternDate 比赛所属的美东日期（取战报时反查直播吧 id 用）
+ */
+class ShareGameImageAction(
+    private val game: NBAGame,
+    private val easternDate: LocalDate,
+    text: String = "📸 生成分享图"
+) : AnAction(text) {
+    override fun actionPerformed(e: AnActionEvent) {
+        // share=分享总入口（与比分卡片同一事件）；share_notify 单独标记通知入口，便于看这个入口有没有人用
+        UsageTracker.track("share")
+        UsageTracker.track("share_notify")
+        FollowScoreWatcher.showSharePreview(e.project, game, easternDate)
     }
 }

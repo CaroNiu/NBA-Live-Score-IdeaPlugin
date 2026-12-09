@@ -73,6 +73,10 @@ class NBAScorePanel(
     @Volatile
     private var channelList: List<com.caro.nba.model.NBABroadcast> = emptyList()
 
+    /** 分享图生成中（卡片上的「分享图」入口与右键菜单共用；防连点叠出多个预览弹窗） */
+    @Volatile
+    private var shareGenerating = false
+
     init {
         setupUI()
         // 延迟加载数据，避免插件打开时卡顿
@@ -486,7 +490,7 @@ class NBAScorePanel(
         card.maximumSize = Dimension(Int.MAX_VALUE, 100)
         card.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         
-        // 左键点击打开详情页面；右键弹出菜单（生成分享图）
+        // 左键点击打开详情页面；右键弹出菜单（生成分享图，与卡片上「📸 分享图」入口等价）
         card.addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent?) {
                 if (e != null && javax.swing.SwingUtilities.isRightMouseButton(e)) {
@@ -603,9 +607,34 @@ class NBAScorePanel(
             })
         }
 
+        // 「📸 分享图」：与「📺 直播」同排的可见入口（此前只有卡片右键菜单，不易发现）；终场比赛的分享图带战报
+        val shareLink = JLabel(if (game.status == "finished") "📸 战报分享图" else "📸 分享图").apply {
+            font = font.deriveFont(Font.BOLD, 10f)
+            foreground = JBColor(0x0066CC, 0x4A9EFF)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            toolTipText = if (game.status == "finished") {
+                "生成带战报的分享图，自动复制到剪贴板"
+            } else {
+                "生成比分分享图，自动复制到剪贴板"
+            }
+            addMouseListener(object : java.awt.event.MouseAdapter() {
+                override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                    // 消费事件，避免冒泡触发卡片整体的「查看详情」
+                    e?.consume()
+                    UsageTracker.track("share")
+                    showSharePreview(game)
+                }
+            })
+        }
+
         val southPanel = JPanel(BorderLayout()).apply {
             isOpaque = false
-            add(liveLink, BorderLayout.WEST)
+            // 左侧操作组：直播 + 分享图
+            add(JPanel(BorderLayout(10, 0)).apply {
+                isOpaque = false
+                add(liveLink, BorderLayout.WEST)
+                add(shareLink, BorderLayout.CENTER)
+            }, BorderLayout.WEST)
             add(detailHint, BorderLayout.EAST)
             // 中间：转播渠道标注（直播吧首页 "CCTV5 腾讯视频 全美直播"），无则不占位
             val channelText = channelList.firstOrNull { it.matches(game.awayTeam.name, game.homeTeam.name) }?.channelText
@@ -614,6 +643,8 @@ class NBAScorePanel(
                     font = font.deriveFont(10f)
                     foreground = JBColor.GRAY
                     horizontalAlignment = SwingConstants.CENTER
+                    // 工具窗口较窄时这里会被挤成省略号（底栏左侧多了分享入口后更容易出现），悬停可看全文
+                    toolTipText = "📡 $channelText"
                 }, BorderLayout.CENTER)
             }
         }
@@ -675,24 +706,30 @@ class NBAScorePanel(
      * 线程模型与面板一致：logo 网络加载在协程（Default），生成结果经 invokeLater 回 EDT 弹窗。
      */
     private fun showSharePreview(game: NBAGame) {
+        if (shareGenerating) return  // 连点/双击不叠出多个预览弹窗
+        shareGenerating = true
         scope.launch {
             val dateLabel = selectedDate.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
             val settings = NBASettingsState.getInstance()
+            // 终场后带上赛后战报（直播吧战报文章）；未发布 / 未开赛为 null → 基础比分卡
+            val recap = com.caro.nba.service.ShareRecapService.load(game, toEasternDate(selectedDate))
             val image = runCatching {
                 ShareImageGenerator.generate(
                     game,
                     dateLabel,
                     ShareImageGenerator.themeById(settings.shareImageTheme),
-                    settings.shareImageWatermark
+                    settings.shareImageWatermark,
+                    recap
                 )
             }.getOrNull()
             ApplicationManager.getApplication().invokeLater {
+                shareGenerating = false
                 if (image == null) {
                     showError("分享图生成失败（队徽网络加载异常），请稍后重试")
                     return@invokeLater
                 }
                 ShareImageGenerator.copyToClipboard(image)
-                ShareImageDialog(project, image).show()
+                ShareImageDialog(project, image, ShareImageDialog.noteFor(game, recap)).show()
             }
         }
     }

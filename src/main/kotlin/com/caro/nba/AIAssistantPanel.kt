@@ -612,7 +612,7 @@ class NBASettingsConfigurable : com.intellij.openapi.options.Configurable {
         shareThemeCombo = JComboBox(ShareImageGenerator.THEMES.map { it.displayName }.toTypedArray()).also { combo ->
             val idx = ShareImageGenerator.THEMES.indexOfFirst { it.id == settings.shareImageTheme }
             combo.selectedIndex = idx.coerceAtLeast(0)
-            combo.toolTipText = "生成比分分享图的配色主题（比赛卡片右键 → 生成分享图）"
+            combo.toolTipText = "生成比分分享图的配色主题（比赛卡片上的「📸 分享图」，或卡片右键菜单）"
             panel.add(combo, gbc)
         }
 

@@ -50,7 +50,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 
 ### 服务层（`service/`）
 
-- `FollowScoreWatcher`：应用级单例，轮询关注球队比赛（15s/60s），状态迁移通知（开赛/节次/关键分/完赛）
+- `FollowScoreWatcher`：应用级单例，轮询关注球队比赛（15s/60s），状态迁移通知（开赛/节次/关键分/完赛；完赛通知带「生成分享图」入口 `ShareGameImageAction`）
 - `DailyBriefingWatcher`：晨间提醒（今日赛程+每日战报，`lastBriefingDate` 每天一次，失败不置位下轮重试）+ 连胜/连败里程碑（跨入 ≥5 场提醒一次，快照 `teamStreakSnapshot`）
 - `LeagueLeadersService`：数据王/球队赛程门面（直播吧优先、ESPN 降级）
 - `GameDetailService`/`NewsService`/`StandingsService`/`PlayoffService`：详情（跨源反查 GameRef）/资讯/排名/季后赛
@@ -59,7 +59,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 
 - `PlayByPlayPanel`：文字直播（多源切换/自动刷新）+ **弹幕侧栏**（JSplitPane 左右分栏，「💬 弹幕」按钮切换，30s 增量轮询 order_id 游标，回填 60 条，上限 200 条，自动刷新 checkbox）+ 字号调节 A-/A+（`contentFontSize` 持久化，遍历 JTextArea/弹幕行即时应用）
 - `GameDetailDialog`：比分区（每节得分走势折线 `ScoreTrendChart` 手绘 + 每节比分条）+ 球员统计表（球员名前 ★首发 / 🔵在场上，直播吧 `position="首发"` / `on_court="1"`；点球员名 → `PlayerCardDialog` 内嵌资料卡，直播吧 playerId 直查；失败兜底浏览器资料页）+ 状态行（转播渠道标注 + 官方直播链接，检测结果异步回填）
-- `ShareImageGenerator`：比分分享图（手绘 Graphics2D + ZXing 二维码，三主题 + 自定义水印），剪贴板复制
+- `ShareImageGenerator`：比分分享图（手绘 Graphics2D + ZXing 二维码，三主题 + 自定义水印），剪贴板复制。两种卡片：基础比分卡（1000×520）；终场且取到战报时生成**战报卡**（1000×高度随内容）——比分区下方加战报面板（标题 → 叙述段 → 两队球员数据，每队得分最高者高亮）。战报内容由 `ShareRecapService` 取直播吧战报文章并解析成 `ShareRecap`（纯数据，渲染纯绘制，两者都不依赖平台组件，可用 jar + Java harness 离线出图验证）
 - `LeagueLeadersPanel`：数据王面板（今日榜/赛季榜/赛程 三子 tab，赛程支持「只看关注球队」过滤 `scheduleFollowOnly`）
 - `WhereToWatchDialog`：转播渠道官方导流弹窗（**合规红线：只链持权方官方页面，绝不解析/内嵌任何直播流地址**）
 
