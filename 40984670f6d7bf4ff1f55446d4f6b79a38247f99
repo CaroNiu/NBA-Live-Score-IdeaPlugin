@@ -1,0 +1,33 @@
+docs/marketplace/marketplace-description.html
+  be6a0df5a778d18e 1-46
+docs/marketplace/2026-12-详情页焕新-执行清单.md
+  be6a0df5a778d18e 1-10,12,14-16,18,20-22,24-31,33,35,37,39-47,49,51-54,56,58-60
+src/main/resources/META-INF/plugin.xml
+  be6a0df5a778d18e 6,8-9,11-18,20-21,71-74
+docs/marketplace/推广文章-掘金版.md
+  be6a0df5a778d18e 1-41
+docs/marketplace/2026-12-站外推广-内容包.md
+  be6a0df5a778d18e 1-34
+build.gradle.kts
+  be6a0df5a778d18e 11,39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.2.8",
+  "base_commit_sha": "40984670f6d7bf4ff1f55446d4f6b79a38247f99",
+  "prompts": {
+    "be6a0df5a778d18e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.3-flash"
+      },
+      "human_author": "JMS\\caro.niu",
+      "messages": [],
+      "total_additions": 1841,
+      "total_deletions": 458,
+      "accepted_lines": 1744,
+      "overriden_lines": 2
+    }
+  }
+}
