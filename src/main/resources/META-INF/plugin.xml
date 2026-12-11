@@ -3,15 +3,22 @@
     <name>NBA Live Score</name>
     <vendor email="creaternuri@gmail.com">Caro</vendor>
     <description>
-        Live Score Plugin - View NBA game live scores in IDEA
+        NBA Live Score - watch NBA games without leaving your IDE: live scores, text play-by-play, box scores, standings and a shareable game recap card.
         <![CDATA[
-        <p>NBA 实时比分插件 - 在 IDEA 中查看 NBA 比赛实时比分</p>
+        <p>在 IDEA 里看 NBA —— 写代码的间隙，扫一眼比分；比赛日自动盯盘，完赛生成战报长图。</p>
+        <p>中文数据源优先（直播吧/新浪，自动降级 ESPN），国内网络直连可用。</p>
         <ul>
-            <li>实时显示当天 NBA 比赛比分</li>
-            <li>支持自动刷新</li>
-            <li>点击查看详细比赛数据</li>
-            <li>工具栏快捷访问</li>
+            <li><b>实时比分</b>：当天全部比赛，多源自动降级，中文队名与球员统计</li>
+            <li><b>比赛详情</b>：每节比分走势、完整球员技术统计（★首发 / 🔵在场上标识）、转播渠道标注</li>
+            <li><b>文字直播 + 弹幕</b>：中文文字直播三源切换，直播吧弹幕侧栏同步聊球</li>
+            <li><b>赛后战报</b>：插件内阅读战报文章</li>
+            <li><b>战报分享图</b>：一键生成比分+战报+两队球员数据的长图（带二维码），自动复制到剪贴板，三套主题</li>
+            <li><b>关注球队</b>：状态栏常驻比分轮播，开赛/关键分/完赛通知，晨间赛程提醒，连胜里程碑</li>
+            <li><b>排名与数据王</b>：东西部排名（近况连胜/连败），今日/赛季数据王五榜，球员资料卡</li>
+            <li><b>球队信息</b>：赛程、阵容与赛季数据、伤病名单</li>
         </ul>
+        <p>兼容 IntelliJ IDEA 全家族（IDEA / PyCharm / WebStorm / GoLand / Android Studio 等，2024.2+）。</p>
+        <p>数据来源：直播吧 · 新浪NBA · ESPN（多源自动降级）。反馈与源码：<a href="https://github.com/CaroNiu/NBA-Live-Score-IdeaPlugin">GitHub</a></p>
         ]]>
     </description>
     <depends>com.intellij.modules.platform</depends>
@@ -61,6 +68,10 @@
     </extensions>
 
     <change-notes><![CDATA[
+        <h3>7.5.1</h3>
+        <ul>
+            <li>维护：插件简介重写——对齐 7.5 全部功能（详情/文字直播+弹幕/战报分享图/关注球队/排名数据王/球队信息），并补充 GitHub 反馈入口；新增隐私声明</li>
+        </ul>
         <h3>7.5.0</h3>
         <ul>
             <li>新增：战报分享图——终场后生成的分享图带上完整战报（标题、全场叙述、两队球员数据，来源直播吧）；未开赛 / 进行中仍是比分卡</li>
