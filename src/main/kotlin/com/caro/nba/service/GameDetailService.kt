@@ -4,7 +4,9 @@ import com.caro.nba.NBASettingsState
 import com.caro.nba.datasource.DataSource
 import com.caro.nba.datasource.DataSourceCommon
 import com.caro.nba.datasource.DataSourceManager
+import com.caro.nba.datasource.impl.LiveGameState
 import com.caro.nba.datasource.impl.Zhibo8GameDetailDataSource
+import com.caro.nba.datasource.impl.Zhibo8LiveStateDataSource
 import com.caro.nba.datasource.impl.findSinaMid
 import com.caro.nba.datasource.impl.findZhibo8Id
 import com.caro.nba.datasource.impl.findZhibo8IdOrDayBefore
@@ -14,6 +16,7 @@ import com.google.gson.JsonObject
 import okhttp3.Request
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 比赛引用信息：用于跨数据源反查。
@@ -38,6 +41,12 @@ data class GameRef(
  * 数据源配置从 NBASettingsState 读取。
  */
 class GameDetailService {
+
+    /** 直播页头部实时状态的数据源（持有实例以复用其比赛日期缓存） */
+    private val liveStateSource = Zhibo8LiveStateDataSource()
+
+    /** gameId → 直播吧 id 反查缓存：first 为空串表示上次反查失败，second 为可重试的时间点 */
+    private val zhibo8IdCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
     /**
      * 获取比赛详情（返回实际生效的数据源，供 UI 说明数据来路）
@@ -160,6 +169,39 @@ class GameDetailService {
         }
     }
 
+    /**
+     * 直播页头部的实时比赛状态（节次 + 剩余时间），取自直播吧比分 v2 轻量接口。
+     * 文字直播消息不带比赛时钟，由直播页每轮刷新时调用。
+     * @param ref 比赛引用：gameId 非直播吧体系（比分列表降级到新浪/ESPN）时按日期+队名反查直播吧 id，结果缓存
+     * @return 取不到（接口异常 / 未开赛 / 反查失败）返回 null，调用方保持原显示
+     */
+    fun getLiveState(gameId: String, ref: GameRef?): LiveGameState? {
+        val zhibo8Id = resolveZhibo8IdCached(gameId, ref) ?: return null
+        return runCatching { liveStateSource.getLiveState(zhibo8Id) }
+            .onFailure { DataSourceCommon.debugLog("实时状态获取异常: ${it.message}") }
+            .getOrNull()
+    }
+
+    /**
+     * 直播吧 id：gameId 本就属于直播吧直接用；否则按「美东日期 + 两队缩写」反查。
+     * 反查成功一直缓存；失败 2 分钟内不重复反查（要拉两天的比赛列表，较重），过后重试。
+     */
+    private fun resolveZhibo8IdCached(gameId: String, ref: GameRef?): String? {
+        if (ref == null || ref.idSource == DataSource.ZHIBO8) return gameId.ifBlank { null }
+
+        val now = System.currentTimeMillis()
+        zhibo8IdCache[gameId]?.let { (id, retryAfter) ->
+            if (id.isNotEmpty() || now < retryAfter) return id.ifEmpty { null }
+        }
+        val found = findZhibo8IdOrDayBefore(ref.easternDate, ref.homeAbbr, ref.awayAbbr)
+        zhibo8IdCache[gameId] = if (found != null) {
+            found to Long.MAX_VALUE
+        } else {
+            "" to (now + ZHIBO8_LOOKUP_RETRY_MS)
+        }
+        return found
+    }
+
     private fun failurePlayByPlay(message: String, source: DataSource): Pair<Result<PlayByPlay>, DataSource> {
         val failure: Result<PlayByPlay> = Result.failure(Exception(message))
         return failure to source
@@ -225,5 +267,10 @@ class GameDetailService {
             DataSourceCommon.debugLog("详情反查异常: ${e.message}")
             null
         }
+    }
+
+    private companion object {
+        /** 反查直播吧 id 失败后的重试间隔 */
+        private const val ZHIBO8_LOOKUP_RETRY_MS = 2 * 60_000L
     }
 }

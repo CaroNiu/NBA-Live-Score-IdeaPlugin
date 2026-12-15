@@ -1,6 +1,7 @@
 package com.caro.nba
 
 import com.caro.nba.datasource.DataSource
+import com.caro.nba.datasource.impl.LiveGameState
 import com.caro.nba.model.PlayByPlay
 import com.caro.nba.service.GameDetailService
 import com.caro.nba.service.GameRef
@@ -10,6 +11,7 @@ import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.awt.*
@@ -20,7 +22,7 @@ import javax.swing.border.EmptyBorder
  * 文字转播面板 - 展示比赛实时文字转播
  *
  * 嵌入在工具窗口「📺 直播」标签页内（替代原先的弹框），支持：
- * - 工具栏展示对阵与实时比分（取自最新一条直播消息的比分字段）
+ * - 工具栏展示对阵与实时比分（取自最新一条直播消息的比分字段）+ 节次与剩余时间（直播吧比分轻量接口，每轮刷新更新）
  * - 切换数据来源（自动中文优先 / 直播吧 / 新浪 / ESPN），选择持久化到 NBASettingsState.playByPlaySource
  * - 进行中比赛每 15 秒自动刷新，完赛后自动停止
  *
@@ -49,6 +51,18 @@ class PlayByPlayPanel(
 
     /** 对阵与实时比分（客 X - Y 主 · 节次），每次渲染取最新一条直播消息更新 */
     private var gameTitleLabel: JLabel? = null
+
+    /** 比赛状态标签（🔴 进行中 / 📋 已结束）；实时状态回报完赛时由进行中切到已结束 */
+    private var statusLabel: JLabel? = null
+
+    // ---- 节次与剩余时间（以下三个字段仅在 EDT 读写） ----
+
+    /** 最近一次展示的直播消息列表：实时状态晚于直播到达时，用它重排标题的比分 */
+    private var lastShownPlays: List<PlayByPlay.Play>? = null
+
+    /** 最近一次取到的实时比赛状态与取到时刻；下一轮实时状态到达前沿用，超过 LIVE_STATE_STALE_MS 不再沿用 */
+    private var lastLiveState: LiveGameState? = null
+    private var lastLiveStateAt = 0L
 
     /** 自动刷新定时器（进行中比赛每 30 秒拉一次，加载成功且未完赛时续约） */
     private var autoRefreshTimer: Timer? = null
@@ -91,6 +105,9 @@ class PlayByPlayPanel(
 
         /** 弹幕轮询间隔（只读展示，30 秒足够） */
         private const val DANMU_POLL_INTERVAL_MS = 30_000
+
+        /** 实时状态沿用期限：超过后不再拿旧值当「当前剩余时间」展示（自动刷新 15 秒一轮，60 秒 = 连续约 4 轮没取到） */
+        private const val LIVE_STATE_STALE_MS = 60_000L
         private val COMBO_LABELS = listOf(COMBO_AUTO, "直播吧 · 中文", "新浪体育 · 中文", "ESPN · English")
 
         /** 实际生效源 -> 徽标文案 */
@@ -162,7 +179,7 @@ class PlayByPlayPanel(
         westBox.add(plusBtn)
         controlRow.add(westBox, BorderLayout.WEST)
 
-        val statusLabel = JLabel(when {
+        statusLabel = JLabel(when {
             isGameFinished -> "📋 已结束"
             isGameScheduled -> "⏰ 未开始"
             else -> "🔴 进行中"
@@ -319,7 +336,11 @@ class PlayByPlayPanel(
         }
 
         val override = selectedSource()
-        scope.launch {            val (result, actualSource) = service.getPlayByPlay(
+        scope.launch {
+            // 节次与剩余时间：文字直播消息不带比赛时钟，另取直播吧比分轻量接口。打开时已完赛的比赛不取。
+            // 与直播拉取并行，且不阻塞文字直播展示——取到后单独回填标题（接口慢或失败时标题沿用直播消息自带的节次）。
+            val liveStateDeferred = if (isGameFinished) null else async { service.getLiveState(gameId, gameRef) }
+            val (result, actualSource) = service.getPlayByPlay(
                 gameId, homeTeamId, awayTeamId, gameRef, override
             )
             SwingUtilities.invokeLater {
@@ -337,6 +358,8 @@ class PlayByPlayPanel(
                     }
                 )
             }
+            val liveState = liveStateDeferred?.await() ?: return@launch
+            SwingUtilities.invokeLater { applyLiveState(liveState) }
         }
     }
 
@@ -351,6 +374,7 @@ class PlayByPlayPanel(
      * 定时器为周期触发 + loading 标志防重入，而非「单次触发成功续约」——
      * 后者一旦某轮拉取失败链路即永久断掉，表现成「不实时刷新」。
      * 停止条件：直播流出现「比赛结束/终场」，或状态快照本就是完赛。
+     * （实时状态回报完赛不作为停止条件：此时直播流最后一条的比分可能还没落到终场分，停早了会把旧比分冻在标题上）
      */
     private fun ensureAutoRefresh(pbp: PlayByPlay) {
         // 直播吧流完赛时 pid_text 为「比赛结束」；列表顺序无保证，任意一条命中即视为已完赛
@@ -367,6 +391,36 @@ class PlayByPlayPanel(
         autoRefreshTimer = Timer(AUTO_REFRESH_INTERVAL_MS) { loadPlayByPlay() }.apply {
             isRepeats = true  // 周期触发；某轮失败显示错误后，下一周期自动重试
             start()
+        }
+    }
+
+    /**
+     * 实时状态回填（EDT）：标题的节次 + 剩余时间；回报完赛时状态标签切「已结束」。
+     * 停轮询仍以直播流出现「比赛结束」为准（见 [ensureAutoRefresh]）。
+     */
+    private fun applyLiveState(liveState: LiveGameState) {
+        lastLiveState = liveState
+        lastLiveStateAt = System.currentTimeMillis()
+        renderGameTitle(lastShownPlays?.lastOrNull(), liveState)
+        if (liveState.status == "finished") markGameFinished()
+    }
+
+    /** 标题：客 X - Y 主 · 节次（有实时状态时带剩余时间；没有则用直播消息自带的节次） */
+    private fun renderGameTitle(latest: PlayByPlay.Play?, liveState: LiveGameState?) {
+        val play = latest ?: return
+        gameTitleLabel?.text =
+            "$awayTeamName ${play.awayScore} - ${play.homeScore} $homeTeamName · ${liveState?.display ?: play.periodDisplay}"
+    }
+
+    /** 最近一次取到的实时状态（超过 LIVE_STATE_STALE_MS 视为过期，不再沿用以免显示旧时钟） */
+    private fun recentLiveState(): LiveGameState? =
+        lastLiveState?.takeIf { System.currentTimeMillis() - lastLiveStateAt < LIVE_STATE_STALE_MS }
+
+    /** 状态标签切「已结束」（实时状态回报完赛时调用；EDT） */
+    private fun markGameFinished() {
+        statusLabel?.apply {
+            text = "📋 已结束"
+            foreground = JBColor.GRAY
         }
     }
 
@@ -503,11 +557,10 @@ class PlayByPlayPanel(
         loadingLabel?.isVisible = false
         sourceBadge?.text = badgeText(actualSource)
 
-        // 对阵实时比分：plays 按 sid 升序（见 buildPlays），最后一条即最新——比分字段随消息滚动更新
-        pbp.plays.lastOrNull()?.let { latest ->
-            gameTitleLabel?.text =
-                "$awayTeamName ${latest.awayScore} - ${latest.homeScore} $homeTeamName · ${latest.periodDisplay}"
-        }
+        // 对阵实时比分：plays 按 sid 升序（见 buildPlays），最后一条即最新——比分字段随消息滚动更新。
+        // 节次与剩余时间：本轮实时状态还没到时先沿用上一轮的（未过期），避免标题在「第4节」与「第4节 · 剩余 x」间来回闪
+        lastShownPlays = pbp.plays
+        renderGameTitle(pbp.plays.lastOrNull(), recentLiveState())
 
         // 创建内容面板
         val content = JPanel()

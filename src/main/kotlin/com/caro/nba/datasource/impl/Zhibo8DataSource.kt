@@ -16,6 +16,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 直播吧数据源（中文数据源）
@@ -830,6 +832,111 @@ class Zhibo8GameDetailDataSource : GameDetailDataSource {
         DataSourceCommon.debugLog("直播吧详情: $message")
         return Result.failure(Exception(message))
     }
+}
+
+/** 直播页头部的实时比赛状态（节次 + 节内剩余时间），取自直播吧比分 v2 轻量接口 */
+data class LiveGameState(
+    val status: String,       // scheduled / in_progress / finished
+    val period: Int,          // 0=未知，1-4=节次，5=加时
+    val periodText: String,   // 如 "第4节" / "加时" / "中场" / "完赛"
+    val clock: String         // 节内剩余时间原文，如 "09:37"；不足一分钟为秒数 "06.90″"；无则空
+) {
+    /**
+     * 标题栏展示文案：
+     * - 进行中："第4节 · 剩余 09:37"；不足一分钟直播吧给的是秒数（"06.90″"）→ "第4节 · 剩余 6.9 秒"
+     * - 无时钟（中场 / 完赛等只有节次文字）：仅节次文字
+     */
+    val display: String
+        get() {
+            val text = clock.trim()
+            if (text.isEmpty()) return periodText
+            val seconds = SECONDS_CLOCK.find(text)
+            return if (seconds != null) {
+                val value = seconds.groupValues[1].toDouble()
+                "$periodText · 剩余 ${String.format(Locale.ROOT, "%.1f", value)} 秒"
+            } else {
+                "$periodText · 剩余 $text"
+            }
+        }
+
+    private companion object {
+        /** 不足一分钟的比赛时钟：秒.十分之一秒 + 双撇号，如 "06.90″" */
+        private val SECONDS_CLOCK = Regex("""^(\d{1,2}\.\d{1,2})\s*[″"”]$""")
+    }
+}
+
+/**
+ * 直播吧实时比赛状态（直播页头部「节次 + 剩余时间」用）
+ *
+ * 文字直播消息（dingshi）只带发布时刻，不带比赛时钟；比分 v2 接口是官方比赛页轮询的轻量数据源：
+ * `https://bifen4pc2.qiumibao.com/json/{北京日期}/v2/{id}.htm` → state + period_cn（"第4节\n09:37" / "中场" / "完赛"）。
+ * 比赛日期取自元数据 match_date（每场只查一次，缓存）；直播页每轮刷新调用一次，开销为一个小请求。
+ */
+class Zhibo8LiveStateDataSource {
+    private val matchDates = ConcurrentHashMap<String, String>()
+
+    /** 取不到（接口异常 / 未开赛空壳 / 延期待定）返回 null，调用方保持原显示 */
+    fun getLiveState(gameId: String): LiveGameState? {
+        var matchDate = matchDates[gameId]
+        if (matchDate.isNullOrBlank()) {
+            matchDate = fetchJson("https://s.qiumibao.com/json/match/$gameId.htm")
+                ?.get("match_date")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            if (matchDate.isBlank()) return null  // 元数据拿不到不缓存，下一轮重试
+            matchDates[gameId] = matchDate
+        }
+        return fetchJson("https://bifen4pc2.qiumibao.com/json/$matchDate/v2/$gameId.htm")?.let { parseZhibo8LiveState(it) }
+    }
+
+    /** GET 纯 JSON 接口（带随机参数绕过 CDN 缓存，与详情数据源同一约定），失败返回 null */
+    private fun fetchJson(url: String): JsonObject? {
+        return try {
+            val request = Request.Builder()
+                .url("$url?_=${System.nanoTime()}")
+                .header("User-Agent", DataSourceCommon.DEFAULT_USER_AGENT)
+                .header("Referer", "https://www.zhibo8.com/")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+
+            DataSourceCommon.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    DataSourceCommon.debugLog("直播吧实时状态 HTTP ${response.code}: $url")
+                    return null
+                }
+                val body = response.body?.string() ?: return null
+                DataSourceCommon.gson.fromJson(body, JsonObject::class.java)
+            }
+        } catch (e: Exception) {
+            DataSourceCommon.debugLog("直播吧实时状态请求异常($url): ${e.message}")
+            null
+        }
+    }
+}
+
+/**
+ * 比分 v2 响应 → [LiveGameState]。
+ * period_cn 形如 "第4节\n09:37"（第一行节次、第二行剩余时间）、"中场"、"完赛"；
+ * 未开赛空壳与延期/待定/取消（state 4/7/8）返回 null。
+ */
+internal fun parseZhibo8LiveState(v2: JsonObject): LiveGameState? {
+    val state = v2.get("state")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+    val status = when (state) {
+        "1" -> "scheduled"
+        "2" -> "in_progress"
+        "3" -> "finished"
+        else -> return null
+    }
+    val periodCn = v2.get("period_cn")?.takeIf { it.isJsonPrimitive }?.asString?.trim() ?: ""
+    if (periodCn.isEmpty()) return null
+
+    val lines = periodCn.split('\n').map { it.trim() }
+    val period = Regex("""第(\d+)节""").find(periodCn)?.groupValues?.get(1)?.toIntOrNull()
+        ?: if (periodCn.contains("加时")) 5 else 0
+    return LiveGameState(
+        status = status,
+        period = period,
+        periodText = lines.firstOrNull().orEmpty(),
+        clock = lines.getOrNull(1).orEmpty()
+    )
 }
 
 /**

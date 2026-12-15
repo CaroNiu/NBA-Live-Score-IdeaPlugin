@@ -45,7 +45,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 
 - 接口：`ScoreDataSource`/`StandingsDataSource`/`GameDetailDataSource`/`PlayByPlayDataSource`/`PlayoffDataSource`；`DataSource` 枚举 + `DataSourceManager` 管多源降级链（中文源优先：直播吧/新浪 → ESPN），源切换持久化于设置
 - `impl/` 下实现：`EspnDataSource`（比分/排名/详情）、`Zhibo8DataSource`（比分/文字直播/详情）、`SinaDataSource`、`NbaComDataSource`、`TencentDataSource`、`BallDontLieDataSource`、`TheSportsDbDataSource`
-- **独立数据源（不走降级链，来源单一）**：`EspnStatsDataSource`（今日榜聚合/赛季榜 core API/球队赛程 schedule）、`Zhibo8LeaderDataSource`（赛季数据王五榜/当前赛季赛程/球员资料卡 `nba_v2_player&playerId=`）、`Zhibo8DanmuDataSource`（弹幕，`dan.zhibo8.cc` 静态 JSON 分页轮询，per_page=5，order_id 增量游标）、`TencentBroadcastDataSource`（腾讯赛程 feed + 官方 isPay 免费判定 + 直播吧首页渠道标注解析）
+- **独立数据源（不走降级链，来源单一）**：`EspnStatsDataSource`（今日榜聚合/赛季榜 core API/球队赛程 schedule）、`Zhibo8LeaderDataSource`（赛季数据王五榜/当前赛季赛程/球员资料卡 `nba_v2_player&playerId=`）、`Zhibo8DanmuDataSource`（弹幕，`dan.zhibo8.cc` 静态 JSON 分页轮询，per_page=5，order_id 增量游标）、`TencentBroadcastDataSource`（腾讯赛程 feed + 官方 isPay 免费判定 + 直播吧首页渠道标注解析）、`Zhibo8LiveStateDataSource`（直播页标题的节次+剩余时间，比分 v2 轻量接口 `bifen4pc2.qiumibao.com/json/{北京日期}/v2/{id}.htm` 的 `period_cn` 第二行；文字直播消息不带比赛时钟；`GameDetailService.getLiveState` 负责非直播吧 id 的反查与缓存）
 - `DataSourceCommon`：共享 OkHttp client/gson/中英文队名映射（`teamNameMap`/`chineseNameToAbbr`）/UA/调试日志——**队名映射统一在此，勿再分散**
 
 ### 服务层（`service/`）
@@ -57,7 +57,7 @@ NBA Live Score — IntelliJ IDEA 插件（id: `com.caro.nbascore`，Marketplace 
 
 ### 关键 UI 组件
 
-- `PlayByPlayPanel`：文字直播（多源切换/自动刷新）+ **弹幕侧栏**（JSplitPane 左右分栏，「💬 弹幕」按钮切换，30s 增量轮询 order_id 游标，回填 60 条，上限 200 条，自动刷新 checkbox）+ 字号调节 A-/A+（`contentFontSize` 持久化，遍历 JTextArea/弹幕行即时应用）
+- `PlayByPlayPanel`：文字直播（多源切换/自动刷新）+ **弹幕侧栏**（JSplitPane 左右分栏，「💬 弹幕」按钮切换，30s 增量轮询 order_id 游标，回填 60 条，上限 200 条，自动刷新 checkbox）+ 字号调节 A-/A+（`contentFontSize` 持久化，遍历 JTextArea/弹幕行即时应用）+ 标题栏「节次 · 剩余时间」（每轮刷新与直播拉取并行取实时状态，异步回填不阻塞直播展示；沿用上一轮值 60 秒防闪烁；完赛判定仍以直播流出现「比赛结束」为准）
 - `GameDetailDialog`：比分区（每节得分走势折线 `ScoreTrendChart` 手绘 + 每节比分条）+ 球员统计表（球员名前 ★首发 / 🔵在场上，直播吧 `position="首发"` / `on_court="1"`；点球员名 → `PlayerCardDialog` 内嵌资料卡，直播吧 playerId 直查；失败兜底浏览器资料页）+ 状态行（转播渠道标注 + 官方直播链接，检测结果异步回填）
 - `ShareImageGenerator`：比分分享图（手绘 Graphics2D + ZXing 二维码，三主题 + 自定义水印），剪贴板复制。两种卡片：基础比分卡（1000×520）；终场且取到战报时生成**战报卡**（1000×高度随内容）——比分区下方加战报面板（标题 → 叙述段 → 两队球员数据，每队得分最高者高亮）。战报内容由 `ShareRecapService` 取直播吧战报文章并解析成 `ShareRecap`（纯数据，渲染纯绘制，两者都不依赖平台组件，可用 jar + Java harness 离线出图验证）
 - `LeagueLeadersPanel`：数据王面板（今日榜/赛季榜/赛程 三子 tab，赛程支持「只看关注球队」过滤 `scheduleFollowOnly`）
