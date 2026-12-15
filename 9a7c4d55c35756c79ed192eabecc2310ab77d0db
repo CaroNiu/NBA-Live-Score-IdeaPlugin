@@ -1,0 +1,33 @@
+src/main/resources/META-INF/plugin.xml
+  be6a0df5a778d18e 71-74
+src/main/kotlin/com/caro/nba/service/GameDetailService.kt
+  be6a0df5a778d18e 7,9,19,45-50,172-204,271-275
+CLAUDE.md
+  be6a0df5a778d18e 48,60
+build.gradle.kts
+  be6a0df5a778d18e 11,39
+src/main/kotlin/com/caro/nba/datasource/impl/Zhibo8DataSource.kt
+  be6a0df5a778d18e 19-20,837-860,862-866,868-876,878-888,890-898,900-913,915-929,931-940
+src/main/kotlin/com/caro/nba/PlayByPlayPanel.kt
+  be6a0df5a778d18e 4,14,25,63-65,109-110,182,339-343,361-362,377,397-406,408-413,415-417,419-425,560-563
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.2.8",
+  "base_commit_sha": "9a7c4d55c35756c79ed192eabecc2310ab77d0db",
+  "prompts": {
+    "be6a0df5a778d18e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.3-flash"
+      },
+      "human_author": "Caro_Niu",
+      "messages": [],
+      "total_additions": 3508,
+      "total_deletions": 2167,
+      "accepted_lines": 3206,
+      "overriden_lines": 168
+    }
+  }
+}
