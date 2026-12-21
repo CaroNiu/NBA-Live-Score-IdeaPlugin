@@ -1,0 +1,51 @@
+docs/marketplace/推广文章-圣诞大战版.md
+  be6a0df5a778d18e 1-55
+src/main/kotlin/com/caro/nba/ShareImageGenerator.kt
+  be6a0df5a778d18e 3,11,85-95,151,175,207-228
+src/main/kotlin/com/caro/nba/service/ChristmasNotice.kt
+  be6a0df5a778d18e 1-159
+src/main/kotlin/com/caro/nba/model/GameTime.kt
+  be6a0df5a778d18e 1-52
+src/main/kotlin/com/caro/nba/RatingPromptActivity.kt
+  be6a0df5a778d18e 57
+src/main/kotlin/com/caro/nba/NBAScorePanel.kt
+  be6a0df5a778d18e 5,100-111,418,421-422,424-428,440-458,460-474,476-479,481-509,511-530,532-537,539-548,550-552,556-557,559,562-563,568-570,572-573,576,579,584,586-587,592,594-610,612,614-620,625-638,641,643,645,889-890
+src/main/kotlin/com/caro/nba/datasource/impl/Zhibo8DataSource.kt
+  be6a0df5a778d18e 88-91,98,121-124,126-127,133,1003-1021
+src/main/kotlin/com/caro/nba/service/FollowScoreWatcher.kt
+  be6a0df5a778d18e 208-221,226,228-230,233-249,301-302
+src/main/kotlin/com/caro/nba/service/DailyBriefingWatcher.kt
+  be6a0df5a778d18e 80,85-88,98,101
+src/main/kotlin/com/caro/nba/RatingNudge.kt
+  be6a0df5a778d18e 1-50
+src/main/kotlin/com/caro/nba/AIAssistantPanel.kt
+  be6a0df5a778d18e 392-399,448-451
+src/main/kotlin/com/caro/nba/ShareImageDialog.kt
+  be6a0df5a778d18e 43-60
+src/main/kotlin/com/caro/nba/datasource/impl/SinaDataSource.kt
+  be6a0df5a778d18e 45-46,69-70,73,78-80
+build.gradle.kts
+  be6a0df5a778d18e 11,39
+src/main/resources/META-INF/plugin.xml
+  be6a0df5a778d18e 71-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.2.8",
+  "base_commit_sha": "b317d2ff9dc14be658edb26a68dc68fdfe8d9b84",
+  "prompts": {
+    "be6a0df5a778d18e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.3-flash"
+      },
+      "human_author": "Caro_Niu",
+      "messages": [],
+      "total_additions": 4552,
+      "total_deletions": 3693,
+      "accepted_lines": 4679,
+      "overriden_lines": 276
+    }
+  }
+}
