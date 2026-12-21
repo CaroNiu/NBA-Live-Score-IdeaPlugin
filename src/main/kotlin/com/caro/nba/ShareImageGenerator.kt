@@ -1,5 +1,6 @@
 package com.caro.nba
 
+import com.caro.nba.model.GameTime
 import com.caro.nba.model.NBAGame
 import com.caro.nba.model.ShareRecap
 import com.google.zxing.BarcodeFormat
@@ -7,6 +8,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
 import java.awt.GradientPaint
@@ -80,6 +82,17 @@ object ShareImageGenerator {
     /** 按 id 取主题，未知值回退暗夜 */
     fun themeById(id: String): ShareTheme = THEMES.firstOrNull { it.id == id } ?: THEMES.first()
 
+    /**
+     * 生成分享图时实际使用的主题：本场是圣诞大战且用户仍用默认主题（night）时自动换成圣诞主题；
+     * 用户自选过其他主题则尊重其选择。
+     * @param settingsThemeId 设置里保存的主题 id（settings.shareImageTheme）
+     */
+    fun themeFor(settingsThemeId: String, game: NBAGame): ShareTheme {
+        val chosen = themeById(settingsThemeId)
+        val christmas = THEMES.first { it.id == "christmas" }
+        return if (chosen.id == "night" && GameTime.isChristmasGame(game)) christmas else chosen
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
@@ -135,6 +148,7 @@ object ShareImageGenerator {
         val g = newGraphics(img)
         drawBackground(g, BASIC_H, theme)
         drawHeader(g, dateLabel)
+        drawFestiveBadge(g, game)
         drawScore(g, game)
         drawFooter(g, watermark, BASIC_H)
         g.dispose()
@@ -158,6 +172,7 @@ object ShareImageGenerator {
         val g = newGraphics(img)
         drawBackground(g, height, theme)
         drawHeader(g, dateLabel)
+        drawFestiveBadge(g, game)
         drawScore(g, game)
         drawRecap(g, layout)
         drawFooter(g, watermark, height)
@@ -187,6 +202,28 @@ object ShareImageGenerator {
         g.color = Color(255, 255, 255, 120)
         val brand = "NBA LIVE SCORE"
         g.drawString(brand, W - 48 - g.fontMetrics.stringWidth(brand), 70)
+    }
+
+    /**
+     * 节日角标（比赛名下方、队徽上方）：圣诞大战画金色描边胶囊「圣诞大战 CHRISTMAS DAY」。
+     * 只用文字不用表情符号——Java2D 对表情符号的字体回退不可靠，可能渲染成方框。
+     */
+    private fun drawFestiveBadge(g: Graphics2D, game: NBAGame) {
+        if (!GameTime.isChristmasGame(game)) return
+        val font = Font("Microsoft YaHei", Font.BOLD, 18)
+        val fm = g.getFontMetrics(font)
+        val text = "圣诞大战  CHRISTMAS DAY"
+        val w = fm.stringWidth(text) + 44
+        val h = 38
+        val x = (W - w) / 2
+        val y = 94
+        g.color = Color(255, 255, 255, 28)
+        g.fill(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat(), 19f, 19f))
+        g.color = Color(0xFF, 0xD1, 0x66)
+        g.stroke = BasicStroke(1.2f)
+        g.draw(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat(), 19f, 19f))
+        g.font = font
+        g.drawString(text, x + (w - fm.stringWidth(text)) / 2, y + (h - fm.ascent - fm.descent) / 2 + fm.ascent)
     }
 
     /** 比分区：左右两队（圆形 logo）+ 中央比分 + 状态徽章；底边约在 y=392 */

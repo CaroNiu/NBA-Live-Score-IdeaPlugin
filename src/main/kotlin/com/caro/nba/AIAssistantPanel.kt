@@ -389,6 +389,14 @@ class NBASettingsState : com.intellij.openapi.components.PersistentStateComponen
     var onboardingDone: Boolean = false
     /** Marketplace 评分引导已提示过（只提示一次，出现即置位防纠缠） */
     var ratingPromptShown: Boolean = false
+    /** 评分入口（分享成功弹窗 / 主队赢球通知）被点击过：之后不再提示 */
+    var ratingLinkClicked: Boolean = false
+    /** 分享成功弹窗里评分入口已出现的次数（上限见 RatingNudge，防纠缠） */
+    var ratingHintShownCount: Int = 0
+    /** 主队赢球通知带「去评分」的已出现次数（上限见 RatingNudge） */
+    var ratingWinPromptCount: Int = 0
+    /** 最近一次发出圣诞大战提醒的本地日期（yyyy-MM-dd）：12-25「明日开打」与 12-26「今日赛程」各一次 */
+    var christmasNoticeDate: String = ""
 
     // ===== 分享图 =====
     /** 分享图主题（night 暗夜 / sunset 落日 / christmas 圣诞） */
@@ -437,6 +445,10 @@ class NBASettingsState : com.intellij.openapi.components.PersistentStateComponen
         this.installDate = state.installDate
         this.onboardingDone = state.onboardingDone
         this.ratingPromptShown = state.ratingPromptShown
+        this.ratingLinkClicked = state.ratingLinkClicked
+        this.ratingHintShownCount = state.ratingHintShownCount
+        this.ratingWinPromptCount = state.ratingWinPromptCount
+        this.christmasNoticeDate = state.christmasNoticeDate
         this.shareImageTheme = state.shareImageTheme
         this.contentFontSize = state.contentFontSize
         this.keyOnlyMode = state.keyOnlyMode

@@ -2,6 +2,7 @@ package com.caro.nba
 
 import com.caro.nba.datasource.DataSource
 import com.caro.nba.datasource.DataSourceCommon
+import com.caro.nba.model.GameTime
 import com.caro.nba.model.NBAGame
 import com.caro.nba.model.NBAScoreboard
 import com.caro.nba.service.NBADataService
@@ -77,6 +78,15 @@ class NBAScorePanel(
     @Volatile
     private var shareGenerating = false
 
+    /** 休赛日空列表容器：异步取到明日赛程后把预告卡追加进去；期间列表已重建则丢弃本次结果 */
+    private var previewHost: JPanel? = null
+
+    /** 预告卡里的关注星标（队名 -> 星标），切换关注后同步刷新同队的多处星标 */
+    private val previewStars = mutableListOf<Pair<String, JLabel>>()
+
+    /** 首启引导卡内正在点选球队：期间即使已关注了球队，刷新列表时也保留引导卡，直到用户点「完成」 */
+    private var onboardingSelecting = false
+
     init {
         setupUI()
         // 延迟加载数据，避免插件打开时卡顿
@@ -87,6 +97,19 @@ class NBAScorePanel(
     }
 
     companion object {
+        /**
+         * 首启引导卡 30 队点选网格的分区顺序（每行一个分区，5 队）。
+         * 队名须在 DataSourceCommon.chineseNameToAbbr 里，否则该格留空。
+         */
+        private val ONBOARDING_DIVISIONS = listOf(
+            listOf("凯尔特人", "篮网", "尼克斯", "76人", "猛龙"),
+            listOf("公牛", "骑士", "活塞", "步行者", "雄鹿"),
+            listOf("老鹰", "黄蜂", "热火", "魔术", "奇才"),
+            listOf("掘金", "森林狼", "雷霆", "开拓者", "爵士"),
+            listOf("勇士", "快船", "湖人", "太阳", "国王"),
+            listOf("独行侠", "火箭", "灰熊", "马刺", "鹈鹕")
+        )
+
         /**
          * 将本地日期转换为美国东部时间的日期（用于API查询）
          */
@@ -392,88 +415,234 @@ class NBAScorePanel(
             emptyPanel.layout = BoxLayout(emptyPanel, BoxLayout.Y_AXIS)
             val emptyLabel = JLabel("该日期没有比赛安排 🏀")
             emptyLabel.alignmentX = Component.CENTER_ALIGNMENT
-            emptyPanel.add(Box.createVerticalStrut(50))
+            emptyPanel.add(Box.createVerticalStrut(24))
             emptyPanel.add(emptyLabel)
             gamesPanel.add(emptyPanel)
+            // 休赛日：下方追加「明日赛程」预告（明日有比赛才出；明日是圣诞大战时用圣诞样式）
+            showTomorrowPreview(emptyPanel)
         } else {
+            // 圣诞大战当天：列表顶部横幅（比赛卡片本身不变，点击照常进详情 / 直播）
+            if (scoreboard.games.any { GameTime.isChristmasGame(it) }) {
+                gamesPanel.add(createChristmasBanner())
+                gamesPanel.add(Box.createVerticalStrut(8))
+            }
             for (game in scoreboard.games) {
                 gamesPanel.add(createGameCard(game))
                 gamesPanel.add(Box.createVerticalStrut(8))
             }
         }
-        
+
         gamesPanel.revalidate()
         gamesPanel.repaint()
     }
 
     /**
-     * 首次打开引导：followedTeams 为空且未完成引导时，在比赛列表顶部显示欢迎引导卡。
-     * 老用户（已关注球队）升级后零打扰；点击任一按钮置 onboardingDone 后经 loadGames 移除。
+     * 休赛日预告：后台取明日（请求日期 +1）的比赛，有则在空列表下方追加预告卡。
+     * 结果回来时列表可能已因切日期 / 自动刷新而重建——以容器是否还在列表里、日期是否未变为准，否则丢弃。
+     */
+    private fun showTomorrowPreview(host: JPanel) {
+        val forDate = selectedDate
+        val queryDate = toEasternDate(forDate).plusDays(1)
+        previewHost = host
+        scope.launch {
+            val tomorrow = runCatching { service.getGamesWithSource(queryDate).first.getOrNull()?.games }.getOrNull()
+            ApplicationManager.getApplication().invokeLater {
+                if (previewHost !== host || host.parent !== gamesPanel || selectedDate != forDate) return@invokeLater
+                if (tomorrow.isNullOrEmpty()) return@invokeLater
+                host.add(Box.createVerticalStrut(4))
+                host.add(createTomorrowPreviewCard(tomorrow, queryDate))
+                host.revalidate()
+                host.repaint()
+            }
+        }
+    }
+
+    /**
+     * 明日赛程预告卡：对阵 + 本地开球时刻，队名前的 ☆ 点击即关注。
+     * @param easternDate 明日的美东日期；是 12 月 25 日即圣诞大战，标题用圣诞文案
+     */
+    private fun createTomorrowPreviewCard(games: List<NBAGame>, easternDate: LocalDate): JPanel {
+        val christmas = easternDate.monthValue == 12 && easternDate.dayOfMonth == 25
+        val accent = JBColor(0xB4231B, 0xFF8A7A)
+        val card = JPanel(BorderLayout(0, 6))
+        card.border = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(if (christmas) JBColor(0xC9A227, 0xE0B84A) else JBColor.border(), 1),
+            JBUI.Borders.empty(10, 12)
+        )
+        card.background = UIManager.getColor("Panel.background") ?: JBColor.PanelBackground
+        card.maximumSize = Dimension(Int.MAX_VALUE, 76 + games.size * 24)
+        card.alignmentX = Component.CENTER_ALIGNMENT
+
+        card.add(JLabel(if (christmas) "🎄 圣诞大战 · 明日开打" else "📅 明日赛程").apply {
+            font = font.deriveFont(Font.BOLD, 13f)
+            foreground = if (christmas) accent else JBColor.foreground()
+        }, BorderLayout.NORTH)
+
+        previewStars.clear()
+        val rows = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            isOpaque = false
+        }
+        games.sortedBy { GameTime.start(it)?.toInstant() ?: java.time.Instant.MAX }.forEach { game ->
+            val awayName = DataSourceCommon.normalizeChineseTeamName(game.awayTeam.name)
+            val homeName = DataSourceCommon.normalizeChineseTeamName(game.homeTeam.name)
+            rows.add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 1)).apply {
+                isOpaque = false
+                add(JLabel(GameTime.localKickoff(game) ?: "--:--").apply {
+                    font = font.deriveFont(Font.BOLD, 12f)
+                    foreground = if (christmas) accent else JBColor.GRAY
+                    preferredSize = Dimension(46, preferredSize.height)
+                })
+                add(followStar(awayName))
+                add(JLabel(awayName).apply { font = font.deriveFont(Font.BOLD, 12f) })
+                add(JLabel("@").apply { foreground = JBColor.GRAY })
+                add(followStar(homeName))
+                add(JLabel(homeName).apply { font = font.deriveFont(Font.BOLD, 12f) })
+            })
+        }
+        card.add(rows, BorderLayout.CENTER)
+        card.add(JLabel("点 ☆ 关注球队：状态栏比分、开赛与完赛自动提醒").apply {
+            font = font.deriveFont(10f)
+            foreground = JBColor.GRAY
+        }, BorderLayout.SOUTH)
+        return card
+    }
+
+    /** 关注星标：☆ 未关注 / ★ 已关注，点击即切换并即时生效（同一张卡里同队的星标同步刷新） */
+    private fun followStar(teamName: String): JLabel {
+        val star = JLabel().apply {
+            font = font.deriveFont(Font.PLAIN, 14f)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        }
+        renderFollowStar(star, teamName)
+        star.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                e?.consume()
+                val followed = NBASettingsState.getInstance().followedTeams.toMutableList()
+                if (!followed.remove(teamName)) followed.add(teamName)
+                NBASettingsState.getInstance().followedTeams = followed
+                com.caro.nba.service.FollowScoreWatcher.onSettingsChanged()
+                previewStars.filter { it.first == teamName }.forEach { renderFollowStar(it.second, teamName) }
+            }
+        })
+        previewStars += teamName to star
+        return star
+    }
+
+    private fun renderFollowStar(star: JLabel, teamName: String) {
+        val followed = teamName in NBASettingsState.getInstance().followedTeams
+        star.text = if (followed) "★" else "☆"
+        star.foreground = if (followed) JBColor(0xE0A100, 0xFFC94D) else JBColor.GRAY
+        star.toolTipText = if (followed) "取消关注 $teamName" else "关注 $teamName"
+    }
+
+    /** 圣诞大战当天的列表顶部横幅（深绿底金字，明暗主题同一套颜色） */
+    private fun createChristmasBanner(): JPanel = JPanel(FlowLayout(FlowLayout.CENTER, 8, 6)).apply {
+        background = JBColor(0x0B3D2E, 0x0B3D2E)
+        maximumSize = Dimension(Int.MAX_VALUE, 40)
+        alignmentX = Component.CENTER_ALIGNMENT
+        add(JLabel("🎄 圣诞大战 · 点比赛卡片看详情、文字直播与弹幕").apply {
+            font = font.deriveFont(Font.BOLD, 12f)
+            foreground = JBColor(0xFFD166, 0xFFD166)
+        })
+    }
+
+    /**
+     * 首次打开引导：未完成引导且未关注球队时，在比赛列表顶部显示欢迎卡（价值介绍 + 30 队点选网格）。
+     * 老用户（已关注球队）升级后零打扰。点选球队即时生效，卡片保留到用户点「完成 / 稍后再说」。
      */
     private fun maybeShowOnboarding() {
         val settings = NBASettingsState.getInstance()
-        if (settings.onboardingDone || settings.followedTeams.isNotEmpty()) {
+        // 卡内正在点选时不受「已关注」影响，避免点选到一半被自动刷新冲掉
+        if (settings.onboardingDone || (settings.followedTeams.isNotEmpty() && !onboardingSelecting)) {
             onboardingCard = null
+            onboardingSelecting = false
             return
         }
-        if (onboardingCard != null) return
-        val card = createOnboardingCard()
-        onboardingCard = card
+        // 已建过的卡在列表重建（自动刷新 / 切日期回来）时原样放回，保留点选状态
+        val card = onboardingCard ?: createOnboardingCard().also { onboardingCard = it }
         gamesPanel.add(card)
         gamesPanel.add(Box.createVerticalStrut(8))
     }
 
-    /** 构建欢迎引导卡：价值介绍 + [选择关注球队] / [开始使用] */
+    /**
+     * 构建欢迎引导卡：价值介绍 + 30 队点选网格（每行一个分区，5 队）+ [稍后再说] / [完成]
+     */
     private fun createOnboardingCard(): JPanel {
-        val card = JPanel(BorderLayout(8, 8))
+        val settings = NBASettingsState.getInstance()
+        val card = JPanel(BorderLayout(0, 8))
         card.border = BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(JBColor(0x0066CC, 0x4A9EFF), 1),
-            JBUI.Borders.empty(12)
+            JBUI.Borders.empty(10)
         )
         card.background = UIManager.getColor("Panel.background") ?: JBColor.PanelBackground
-        card.maximumSize = Dimension(Int.MAX_VALUE, 180)
+        card.maximumSize = Dimension(Int.MAX_VALUE, 300)
         card.alignmentX = Component.CENTER_ALIGNMENT
 
         val text = JLabel(
             """
-            <html><body style='width:300px'>
+            <html><body style='width:260px'>
             <b>👋 欢迎使用 NBA Live Score！</b><br>
-            关注你的主队，即可获得：<br>
-            • IDE 底部状态栏常驻实时比分<br>
-            • 开赛 / 关键分 / 完赛气泡提醒<br>
-            • 每日赛程提醒与战报推送<br>
-            <span style='color:gray'>第一步：选择关注球队（也可稍后在设置中配置）</span>
+            点选你的主队（可多选），即刻获得：状态栏常驻比分、
+            开赛 / 关键分 / 完赛提醒、每日赛程与战报推送
             </body></html>
             """.trimIndent()
         )
         text.font = text.font.deriveFont(12f)
+        card.add(text, BorderLayout.NORTH)
+
+        // 分区顺序固定；队名以公共映射为准，映射里没有的用空位占位以保持每行 5 格对齐。
+        // 间距与边距压到最小，保证 300px 宽的工具窗口里 4 字队名（凯尔特人）也放得下
+        val knownTeams = DataSourceCommon.chineseNameToAbbr.keys
+        val grid = JPanel(java.awt.GridLayout(0, 5, 3, 3)).apply { isOpaque = false }
+        for (division in ONBOARDING_DIVISIONS) {
+            val names = division.filter { it in knownTeams }
+            for (name in names) {
+                grid.add(JToggleButton(name).apply {
+                    font = font.deriveFont(Font.PLAIN, 11f)
+                    margin = JBUI.insets(1, 1, 1, 1)
+                    isFocusable = false
+                    isSelected = name in settings.followedTeams
+                    toolTipText = if (isSelected) "取消关注 $name" else "关注 $name"
+                    addActionListener { onOnboardingTeamToggled(this, name) }
+                })
+            }
+            repeat(5 - names.size) { grid.add(JLabel()) }
+        }
+        card.add(grid, BorderLayout.CENTER)
 
         val btnRow = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply { isOpaque = false }
-        val skipBtn = JButton("开始使用")
-        val settingsBtn = JButton("选择关注球队")
-        skipBtn.addActionListener {
-            finishOnboarding()
-            loadGames()  // 重建列表：移除引导卡
-        }
-        settingsBtn.addActionListener {
-            finishOnboarding()
-            // 打开本插件设置页（模态），返回后刷新列表
-            com.intellij.openapi.options.ShowSettingsUtil.getInstance()
-                .editConfigurable(project, NBASettingsConfigurable())
-            loadGames()
-        }
-        btnRow.add(skipBtn)
-        btnRow.add(settingsBtn)
-
-        card.add(text, BorderLayout.CENTER)
+        btnRow.add(JButton("稍后再说").apply {
+            addActionListener { completeOnboarding() }
+        })
+        btnRow.add(JButton("✓ 完成").apply {
+            addActionListener { completeOnboarding() }
+        })
         card.add(btnRow, BorderLayout.SOUTH)
         return card
     }
 
+    /** 引导卡里点选球队：即时写入关注列表并生效；引导卡保留到用户点「完成 / 稍后再说」 */
+    private fun onOnboardingTeamToggled(button: JToggleButton, teamName: String) {
+        onboardingSelecting = true
+        val settings = NBASettingsState.getInstance()
+        val followed = settings.followedTeams.toMutableList()
+        if (button.isSelected) {
+            if (teamName !in followed) followed.add(teamName)
+        } else {
+            followed.remove(teamName)
+        }
+        settings.followedTeams = followed
+        com.caro.nba.service.FollowScoreWatcher.onSettingsChanged()
+        button.toolTipText = if (button.isSelected) "取消关注 $teamName" else "关注 $teamName"
+    }
+
     /** 完成引导：置标记并清引用；引导卡的移除由随后的 loadGames 重建列表完成 */
-    private fun finishOnboarding() {
+    private fun completeOnboarding() {
         NBASettingsState.getInstance().onboardingDone = true
+        onboardingSelecting = false
         onboardingCard = null
+        loadGames()
     }
 
     /**
@@ -717,7 +886,8 @@ class NBAScorePanel(
                 ShareImageGenerator.generate(
                     game,
                     dateLabel,
-                    ShareImageGenerator.themeById(settings.shareImageTheme),
+                    // 圣诞大战且用户仍用默认主题时自动换成圣诞主题
+                    ShareImageGenerator.themeFor(settings.shareImageTheme, game),
                     settings.shareImageWatermark,
                     recap
                 )

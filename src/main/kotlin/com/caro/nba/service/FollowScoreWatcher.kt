@@ -205,22 +205,48 @@ object FollowScoreWatcher {
                 }
                 if (old.status != "finished" && game.status == "finished" && "finish" !in announced) {
                     announced += "finish"
+                    // 关注的球队赢球：情绪最高点，带一次「去 Marketplace 评分」（没点过且最多 5 次）
+                    val settings = NBASettingsState.getInstance()
+                    val winner = when {
+                        game.homeScore > game.awayScore -> game.homeTeam.name
+                        game.awayScore > game.homeScore -> game.awayTeam.name
+                        else -> null
+                    }
+                    val ratingAction = if (winner != null && winner in settings.followedTeams &&
+                        com.caro.nba.RatingNudge.takeWinNoticeSlot(settings)
+                    ) {
+                        listOf(com.caro.nba.OpenMarketplaceRatingAction())
+                    } else {
+                        emptyList()
+                    }
                     notifyInfo(
                         "比赛结束",
                         "最终比分：${game.awayTeam.name} ${game.awayScore}-${game.homeScore} ${game.homeTeam.name}",
                         // 完赛即分享：分享图（带插件二维码）此前只有比分卡片右键菜单一个入口
-                        extraActions = listOf(ShareGameImageAction(game, easternDate))
+                        extraActions = listOf(ShareGameImageAction(game, easternDate)) + ratingAction
                     )
-                    // 战报探测（T5 完赛闭环）：直播吧为该场发布了战报则追加提醒（异步，一次请求）
-                    // 该提醒出现时战报文章已可取，这时生成的分享图带全文战报
+                    // 战报探测（完赛闭环）：直播吧为该场发布了战报则追加提醒。
+                    // 战报多在终场后几分钟内发布，只在终场那一刻探一次几乎必然落空——
+                    // 改为终场后 0 / 2 / 6 / 12 分钟各探一次，命中即停。该提醒出现时分享图能带上全文战报
                     val finishedGame = game
                     Thread {
-                        NewsService().fetchZhanbao(finishedGame.gameId).onSuccess { article ->
-                            notifyInfo(
-                                "📝 战报已发布",
-                                "${article.title}——详情页点击「📰 战报」查看",
-                                extraActions = listOf(ShareGameImageAction(finishedGame, easternDate, "📸 生成战报分享图"))
-                            )
+                        for (waitMs in longArrayOf(0, 2 * 60_000L, 4 * 60_000L, 6 * 60_000L)) {
+                            try {
+                                if (waitMs > 0) Thread.sleep(waitMs)
+                            } catch (_: InterruptedException) {
+                                return@Thread
+                            }
+                            val article = runCatching { NewsService().fetchZhanbao(finishedGame.gameId).getOrNull() }.getOrNull()
+                            if (article != null) {
+                                runCatching {
+                                    notifyInfo(
+                                        "📝 战报已发布",
+                                        "${article.title}——详情页点击「📰 战报」查看",
+                                        extraActions = listOf(ShareGameImageAction(finishedGame, easternDate, "📸 生成战报分享图"))
+                                    )
+                                }
+                                return@Thread
+                            }
                         }
                     }.apply { isDaemon = true }.start()
                 }
@@ -272,7 +298,8 @@ object FollowScoreWatcher {
                 ShareImageGenerator.generate(
                     game,
                     dateLabel,
-                    ShareImageGenerator.themeById(settings.shareImageTheme),
+                    // 圣诞大战且用户仍用默认主题时自动换成圣诞主题
+                    ShareImageGenerator.themeFor(settings.shareImageTheme, game),
                     settings.shareImageWatermark,
                     recap
                 )

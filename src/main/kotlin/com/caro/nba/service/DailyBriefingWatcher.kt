@@ -77,12 +77,15 @@ object DailyBriefingWatcher {
         }
     }
 
-    /** 单次检查：连胜里程碑（受 notifyEnabled 控制）+ 当天未发过的晨间提醒 */
+    /** 单次检查：连胜里程碑（受 notifyEnabled 控制）+ 圣诞大战提醒 + 当天未发过的晨间提醒 */
     private fun checkOnce() {
         val settings = NBASettingsState.getInstance()
         checkStreakMilestones(settings)
-        if (!settings.scheduleReminderEnabled && !settings.dailyReportEnabled) return
         val today = LocalDate.now()
+        // 圣诞大战提醒（面向全部用户，独立于下面两个晨报开关）。
+        // 当天已发过「今日赛程」则不再重复发只含关注球队的赛程提醒；已发过「战报」则不再重复发每日战报（内容已含昨日赛果与今日场次）
+        val christmas = runCatching { ChristmasNotice.check(settings, today) }.getOrDefault(ChristmasNotice.Outcome.NONE)
+        if (!settings.scheduleReminderEnabled && !settings.dailyReportEnabled) return
         val todayStr = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
         if (settings.lastBriefingDate == todayStr) return
 
@@ -92,10 +95,10 @@ object DailyBriefingWatcher {
             NBADataService().getGames(easternToday.minusDays(1)).getOrNull()?.games ?: emptyList()
         } else emptyList()
 
-        if (settings.scheduleReminderEnabled) {
+        if (settings.scheduleReminderEnabled && !christmas.scheduleSent) {
             sendScheduleReminder(todayGames, settings.followedTeams.toSet())
         }
-        if (settings.dailyReportEnabled) {
+        if (settings.dailyReportEnabled && !christmas.resultsSent) {
             sendDailyReport(yesterdayGames, todayGames.size)
         }
 

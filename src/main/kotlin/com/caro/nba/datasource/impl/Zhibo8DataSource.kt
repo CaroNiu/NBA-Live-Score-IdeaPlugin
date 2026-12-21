@@ -85,12 +85,17 @@ class Zhibo8ScoreDataSource : ScoreDataSource {
 
             val easternToday = LocalDate.now(ZoneId.of("America/New_York"))
 
+            // 首页「今日直播」区赛程（仅美东今天及以后需要）：补齐 bifen 缺席的未开赛场次，
+            // 同时是「该日期确实休赛」的判据（见下方 confirmedOffDay）
+            val homepageSchedule: Result<List<HomepageGame>>? =
+                if (date.isBefore(easternToday)) null else fetchHomepageSchedule()
+
             // bifen 列表只发布已开赛的比赛：美东当天未开赛的场次（以及未来 2 天内的全部场次）
             // 不在其中。用首页「今日直播」区赛程补齐（id 与 bifen 同源，按 id 去重后仅补缺席场次，
             // 全部标记为未开始；首页只覆盖北京今/明/后天，更远日期自然补不到，仍走降级链）
             if (!date.isBefore(easternToday)) {
                 var supplemented = 0
-                fetchHomepageSchedule().getOrNull()?.forEach { entry ->
+                homepageSchedule?.getOrNull()?.forEach { entry ->
                     if (candidates.none { it.gameId == entry.gameId } &&
                         toEasternDate(entry.beijingStart) == date
                     ) {
@@ -113,15 +118,19 @@ class Zhibo8ScoreDataSource : ScoreDataSource {
             // 兜底会返回北京日期对得上但美东日期错位的比赛
             // （如查美东 10-29 却返回美东 10-28 已打完的场次，UI 表现为"切日期查的还是今天的比赛"）
             if (etMatched.isEmpty()) {
-                if (!date.isBefore(easternToday)) {
-                    // 当天/未来日期在 bifen 与首页赛程中均无条目 = 超出首页覆盖范围（北京 3 天外）
-                    // 或首页拉取失败。返回失败放行降级链（ESPN 等有完整赛程）
+                val confirmedOffDay = isConfirmedOffDay(
+                    date, easternToday,
+                    homepageSchedule?.getOrNull()?.mapNotNull { toEasternDate(it.beijingStart) }
+                )
+
+                if (!date.isBefore(easternToday) && !confirmedOffDay) {
+                    // 超出首页覆盖范围或首页拉取/解析失败。返回失败放行降级链（ESPN 等有完整赛程）
                     val failure: Result<NBAScoreboard> = Result.failure(
                         Exception("直播吧：该日期无赛程数据")
                     )
                     return failure
                 }
-                // 历史日期精确匹配为空 = 确实没有比赛，正常返回空列表
+                // 历史日期精确匹配为空，或已确认休赛 = 确实没有比赛，正常返回空列表
                 return Result.success(NBAScoreboard(date.toString(), emptyList()))
             }
 
@@ -989,6 +998,26 @@ private fun findZhibo8IdImpl(
         DataSourceCommon.debugLog("直播吧反查异常: ${e.message}")
         null
     }
+}
+
+/**
+ * 「请求日期确实休赛」判定（美东今天及以后）：首页赛程里有 NBA 条目、却没有一场落在请求日期，
+ * 且请求日期在首页覆盖范围内。
+ *
+ * 如实返回空赛程而不是报错降级——否则降级链落到新浪，新浪会把前一日的完赛场次兜底返回，
+ * 比分页显示成「昨天的比赛」且数据源标成新浪（感恩节、平安夜、全明星间歇等休赛日都会遇到）。
+ *
+ * @param homepageEasternDates 首页赛程里各场比赛的美东日期；null 表示首页没拉到
+ */
+internal fun isConfirmedOffDay(
+    date: LocalDate,
+    easternToday: LocalDate,
+    homepageEasternDates: List<LocalDate>?
+): Boolean {
+    if (homepageEasternDates.isNullOrEmpty()) return false
+    // 首页只覆盖北京今/明/后天：美东今天与明天一定在内；后天的晚场在北京 3 天外，覆盖不到，不能据此判定
+    if (date.isBefore(easternToday) || date.isAfter(easternToday.plusDays(1))) return false
+    return date !in homepageEasternDates
 }
 
 /** 反查用轻量比赛条目 */

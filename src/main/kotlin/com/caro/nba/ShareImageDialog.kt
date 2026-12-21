@@ -40,7 +40,24 @@ class ShareImageDialog(project: Project?, private val image: Image, private val 
         val noteLabel = JBLabel("<html><div style='text-align: center;'>$note</div></html>").apply {
             horizontalAlignment = javax.swing.SwingConstants.CENTER
         }
-        panel.add(noteLabel, BorderLayout.SOUTH)
+        val south = JPanel().apply { layout = javax.swing.BoxLayout(this, javax.swing.BoxLayout.Y_AXIS) }
+        south.add(noteLabel)
+        // 评分入口：分享成功是用户最有好感的时刻。没点过且最多出现 3 次（出现即计数）
+        if (RatingNudge.takeShareDialogSlot(NBASettingsState.getInstance())) {
+            south.add(javax.swing.Box.createVerticalStrut(4))
+            south.add(javax.swing.JLabel("觉得好用？去 Marketplace 评分 ⭐", javax.swing.SwingConstants.CENTER).apply {
+                foreground = com.intellij.ui.JBColor(0x0066CC, 0x4A9EFF)
+                cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+                toolTipText = MarketplaceLinks.REVIEWS_URL
+                addMouseListener(object : java.awt.event.MouseAdapter() {
+                    override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                        RatingNudge.markClicked(NBASettingsState.getInstance())
+                        com.intellij.ide.BrowserUtil.browse(MarketplaceLinks.REVIEWS_URL)
+                    }
+                })
+            })
+        }
+        panel.add(south, BorderLayout.SOUTH)
         return panel
     }
 

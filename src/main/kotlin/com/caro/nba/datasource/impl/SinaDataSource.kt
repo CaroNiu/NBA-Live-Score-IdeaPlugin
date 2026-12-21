@@ -42,8 +42,8 @@ class SinaScoreDataSource : ScoreDataSource {
     override fun getScores(date: LocalDate): Result<NBAScoreboard> {
         return try {
             // 新浪按北京日期组织比赛：美东日期 D 的 NBA 比赛位于北京日期 D+1。
-            // 同时请求 D 与 D+1 两天，先按比赛开始时间（北京->美东）精确过滤；
-            // 若无精确匹配，退回请求日期当天的比赛（兼容调用方直接传北京日期）
+            // 同时请求 D 与 D+1 两天，再按比赛开始时间（北京->美东）精确过滤；
+            // 精确匹配为空即该日休赛，返回空列表（见下）
             val nextDay = fetchDay(date.plusDays(1))
             val sameDay = fetchDay(date)
 
@@ -66,12 +66,18 @@ class SinaScoreDataSource : ScoreDataSource {
             }
             DataSourceCommon.debugLog("新浪 美东日期精确匹配: ${etMatched.size} 场")
 
+            // 开始时间都解析不出来（接口时间格式变更）才退回北京当日的列表：那种情况下精确匹配不可信，宁可显示也不空白
+            val parseable = candidates.count { toEasternDate(it.startTime) != null }
             val games = when {
                 etMatched.isNotEmpty() -> etMatched
+                parseable > 0 -> emptyList()
                 sameDay.getOrDefault(emptyList()).isNotEmpty() -> sameDay.getOrDefault(emptyList())
                 else -> nextDay.getOrDefault(emptyList())
             }
 
+            // 时间都能解析却没有一场落在请求的美东日期 = 该日确实没有比赛（休赛日），返回空。
+            // 不能退回北京当日的列表——那是美东前一日的比赛，比分页会把「昨天的比赛」当成当天显示出来
+            // （2026-12-25 平安夜休赛：显示成 15 场「未开始」的前一日比赛）
             Result.success(NBAScoreboard(date.toString(), games))
         } catch (e: Exception) {
             Result.failure(e)

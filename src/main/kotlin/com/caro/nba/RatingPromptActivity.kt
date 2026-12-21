@@ -25,9 +25,6 @@ class RatingPromptActivity : ProjectActivity {
     companion object {
         /** 使用满 N 天后提示（天数门槛） */
         private const val PROMPT_AFTER_DAYS = 7L
-
-        /** Marketplace 评分页（plugin id 30496） */
-        private const val MARKETPLACE_REVIEWS_URL = "https://plugins.jetbrains.com/plugin/30496/reviews"
     }
 
     override suspend fun execute(project: Project) {
@@ -57,7 +54,7 @@ class RatingPromptActivity : ProjectActivity {
                 )
                 .addAction(object : AnAction("⭐ 去 Marketplace 评分") {
                     override fun actionPerformed(e: AnActionEvent) {
-                        BrowserUtil.browse(MARKETPLACE_REVIEWS_URL)
+                        BrowserUtil.browse(MarketplaceLinks.REVIEWS_URL)
                     }
                 })
                 .notify(null)
